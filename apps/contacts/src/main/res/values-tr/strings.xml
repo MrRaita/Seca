@@ -61,7 +61,7 @@
     <string name="contact_info">Kişi bilgileri</string>
     <string name="contact_not_found">Kişi bulunamadı</string>
     <string name="contact_not_found_hint">Silinmiş olabilir.</string>
-    <string name="contact_ringtone">Kişi zil sesi</string>
+    <string name="contact_ringtone">Kişinin zil sesi</string>
     <plurals name="contacts_added">
         <item quantity="one">%d kişi eklendi</item>
         <item quantity="other">%d kişi eklendi</item>
