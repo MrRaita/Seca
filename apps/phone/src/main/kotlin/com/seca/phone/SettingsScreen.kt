@@ -35,6 +35,7 @@ import com.seca.core.design.component.SecaDialog
 import com.seca.core.design.SecaIcons
 import com.seca.core.design.SecaPalette
 import com.seca.core.design.component.SecaCalendarSection
+import com.seca.core.design.component.SecaChoicePill
 import com.seca.core.model.SecaCalendar
 import com.seca.core.design.component.SecaGroupItem
 import com.seca.core.design.component.SecaHint
@@ -52,6 +53,7 @@ import com.seca.core.suite.SuiteBackupSection
 import com.seca.core.suite.LanguageSection
 import com.seca.core.suite.SuiteNamesSection
 import com.seca.core.suite.SuiteOrderSection
+import com.seca.phone.call.CallGesture
 import com.seca.phone.call.InCallSettings
 import com.seca.phone.screening.BlockMode
 import com.seca.phone.screening.ScreeningSettings
@@ -237,12 +239,18 @@ internal fun SettingsScreen(
                     val inCall = remember { InCallSettings(context) }
                     var showLabels by remember { mutableStateOf(inCall.showLabels) }
                     var screenOffNearEar by remember { mutableStateOf(inCall.proximity) }
-                    var swipeToAct by remember { mutableStateOf(inCall.swipeToAct) }
+                    var gesture by remember { mutableStateOf(inCall.gesture) }
+                    var answerOnLeft by remember { mutableStateOf(inCall.answerOnLeft) }
+                    var ringingOnly by remember { mutableStateOf(inCall.gestureOnlyWhenRinging) }
+                    var choosingGesture by remember { mutableStateOf(false) }
                     var editingReplies by remember { mutableStateOf(false) }
                     if (editingReplies) {
                         QuickRepliesDialog(settings = inCall, onDismiss = { editingReplies = false })
                     }
-                    SecaGroupItem(index = 0, count = 4) {
+                    if (choosingGesture) {
+                        CallGestureDialog(settings = inCall, onChosen = { gesture = it }, onDismiss = { choosingGesture = false })
+                    }
+                    SecaGroupItem(index = 0, count = 6) {
                         SecaSwitchRow(
                             icon = SecaIcons.Subject,
                             title = stringResource(R.string.button_labels),
@@ -254,7 +262,7 @@ internal fun SettingsScreen(
                             },
                         )
                     }
-                    SecaGroupItem(index = 1, count = 4) {
+                    SecaGroupItem(index = 1, count = 6) {
                         SecaSwitchRow(
                             icon = SecaIcons.VisibilityOff,
                             title = stringResource(R.string.screen_off_near_ear),
@@ -266,19 +274,38 @@ internal fun SettingsScreen(
                             },
                         )
                     }
-                    SecaGroupItem(index = 2, count = 4) {
+                    SecaGroupItem(index = 2, count = 6) {
                         SecaSwitchRow(
-                            icon = SecaIcons.ArrowUp,
-                            title = stringResource(R.string.swipe_to_act),
-                            subtitle = stringResource(R.string.swipe_to_act_hint),
-                            checked = swipeToAct,
+                            icon = SecaIcons.SwapCalls,
+                            title = stringResource(R.string.answer_on_left),
+                            subtitle = stringResource(R.string.answer_on_left_hint),
+                            checked = answerOnLeft,
                             onCheckedChange = { on ->
-                                swipeToAct = on
-                                inCall.swipeToAct = on
+                                answerOnLeft = on
+                                inCall.answerOnLeft = on
                             },
                         )
                     }
-                    SecaGroupItem(index = 3, count = 4, onClick = { editingReplies = true }) {
+                    SecaGroupItem(index = 3, count = 6, onClick = { choosingGesture = true }) {
+                        SecaSettingRow(
+                            icon = SecaIcons.ArrowUp,
+                            title = stringResource(R.string.call_gesture),
+                            subtitle = stringResource(gesture.label),
+                        )
+                    }
+                    SecaGroupItem(index = 4, count = 6) {
+                        SecaSwitchRow(
+                            icon = SecaIcons.CallEnd,
+                            title = stringResource(R.string.gesture_ringing_only),
+                            subtitle = stringResource(R.string.gesture_ringing_only_hint),
+                            checked = ringingOnly,
+                            onCheckedChange = { on ->
+                                ringingOnly = on
+                                inCall.gestureOnlyWhenRinging = on
+                            },
+                        )
+                    }
+                    SecaGroupItem(index = 5, count = 6, onClick = { editingReplies = true }) {
                         SecaSettingRow(
                             icon = SecaIcons.Messages,
                             title = stringResource(R.string.decline_and_reply),
@@ -421,6 +448,46 @@ internal fun SettingsScreen(
                     },
         )
     }
+}
+
+/** The name of a gesture as the owner reads it. No `else`: a gesture added later has to be named here. */
+private val CallGesture.label: Int
+    get() = when (this) {
+        CallGesture.Tap -> R.string.gesture_tap
+        CallGesture.SwipeUp -> R.string.gesture_swipe_up
+        CallGesture.Circle -> R.string.gesture_circle
+        CallGesture.Handle -> R.string.gesture_handle
+    }
+
+/** Which way the call screen's big buttons are pressed. Nothing changes until it is saved. */
+@Composable
+private fun CallGestureDialog(settings: InCallSettings, onChosen: (CallGesture) -> Unit, onDismiss: () -> Unit) {
+    var picked by remember(settings) { mutableStateOf(settings.gesture) }
+    SecaDialog(
+        onDismiss = onDismiss,
+        icon = SecaIcons.ArrowUp,
+        title = stringResource(R.string.call_gesture),
+        message = stringResource(R.string.call_gesture_hint),
+        confirmLabel = stringResource(R.string.save),
+        dismissLabel = stringResource(R.string.cancel),
+        onConfirm = {
+            settings.gesture = picked
+            onChosen(picked)
+            onDismiss()
+        },
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 16.dp)) {
+                CallGesture.entries.forEach { gesture ->
+                    SecaChoicePill(
+                        label = stringResource(gesture.label),
+                        selected = picked == gesture,
+                        onClick = { picked = gesture },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+    )
 }
 
 /**

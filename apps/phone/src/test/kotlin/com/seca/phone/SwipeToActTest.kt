@@ -2,6 +2,7 @@ package com.seca.phone
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,6 +13,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import com.seca.phone.call.actOnSwipeUp
+import com.seca.phone.call.reaches
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -87,6 +90,14 @@ class SwipeToActTest {
         composeRule.onNodeWithTag(TAG).performClick()
         composeRule.waitForIdle()
         assertTrue("the ordinary button stopped working", acted)
+    }
+
+    @Test
+    fun `a pull that has counted keeps counting a little short of the line`() {
+        assertTrue(reaches(amount = 100f, limit = 100f, already = false))
+        assertFalse("a pull just short of the line counted", reaches(amount = 95f, limit = 100f, already = false))
+        assertTrue("a pull that had counted stopped counting at once", reaches(amount = 95f, limit = 100f, already = true))
+        assertFalse("a pull that had counted never stopped", reaches(amount = 85f, limit = 100f, already = true))
     }
 
     private companion object {

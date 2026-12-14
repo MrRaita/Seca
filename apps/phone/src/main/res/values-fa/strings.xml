@@ -223,7 +223,15 @@
     <string name="block_a_number_hint">شماره‌ای که هنوز تماس نگرفته</string>
     <string name="blocked_numbers_none">هیچ شماره‌ای مسدود نیست.</string>
     <string name="blocked_numbers_shared">این فهرست خود گوشی است؛ شماره‌ای که اینجا مسدود شود برای همهٔ برنامه‌ها مسدود است و رفع آن نیز همه‌جا اثر می‌گذارد.</string>
-    <string name="swipe_to_act">برای پاسخ بکشید</string>
-    <string name="swipe_to_act_hint">پاسخ، رد و قطع تماس با کشیدن دکمه به بالا انجام می‌شود، تا در جیب اتفاقی نیفتد.</string>
+    <string name="call_gesture">روش پاسخ دادن</string>
+    <string name="call_gesture_hint">پاسخ، رد و قطع تماس با یک حرکت به‌جای لمس انجام می‌شود، تا در جیب اتفاقی نیفتد.</string>
+    <string name="gesture_tap">لمس</string>
+    <string name="gesture_swipe_up">کشیدن به بالا</string>
+    <string name="gesture_circle">کشیدن به دایره</string>
+    <string name="gesture_handle">کشیدن دستگیره</string>
+    <string name="answer_on_left">پاسخ در سمت چپ</string>
+    <string name="answer_on_left_hint">جای پاسخ و رد تماس را عوض می‌کند. همهٔ حرکت‌ها همراه دکمه‌ها می‌روند.</string>
+    <string name="gesture_ringing_only">حرکت‌ها فقط برای تماس ورودی</string>
+    <string name="gesture_ringing_only_hint">قطع تماس با یک لمس ساده انجام می‌شود. کشیدن فقط برای پاسخ و رد تماس می‌ماند. وقتی حرکت «لمس» است اثری ندارد.</string>
     <string name="which_sim_once">این بار با کدام سیم‌کارت؟</string>
 </resources>

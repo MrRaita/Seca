@@ -52,19 +52,49 @@ class InCallSettings(context: Context) {
         set(value) = prefs.edit { putBoolean(KEY_PROXIMITY, value) }
 
     /**
-     * Whether answering, declining and hanging up take an upward swipe instead of a tap (#79).
+     * How answering, declining and hanging up are done (#79).
      *
-     * Off, because changing how a phone is answered without being asked is the kind of surprise
+     * A tap, because changing how a phone is answered without being asked is the kind of surprise
      * that makes somebody miss a call.
+     *
+     * This began as a switch for the upward swipe and became a choice. Those who had switched it
+     * on are still on it: the old key is read when the new one has never been written, and is
+     * never written again.
      */
-    var swipeToAct: Boolean
-        get() = prefs.getBoolean(KEY_SWIPE, false)
-        set(value) = prefs.edit { putBoolean(KEY_SWIPE, value) }
+    var gesture: CallGesture
+        get() = prefs.getString(KEY_GESTURE, null)
+            ?.let { stored -> CallGesture.entries.firstOrNull { it.name == stored } }
+            ?: if (prefs.getBoolean(KEY_SWIPE, false)) CallGesture.SwipeUp else CallGesture.Tap
+        set(value) = prefs.edit { putString(KEY_GESTURE, value.name) }
+
+    /**
+     * Whether Answer is on the left of the incoming call screen and Decline on the right.
+     *
+     * Off, as it has always been, because moving the two buttons without being asked is how a
+     * call gets declined by somebody who went for the other one.
+     */
+    var answerOnLeft: Boolean
+        get() = prefs.getBoolean(KEY_ANSWER_ON_LEFT, false)
+        set(value) = prefs.edit { putBoolean(KEY_ANSWER_ON_LEFT, value) }
+
+    /**
+     * Whether the gestures are kept for the call that is ringing, so that ending one is a plain tap.
+     *
+     * Off, so the gesture chosen applies to every button that matters, as it always has. Somebody
+     * who wants a deliberate movement to answer or decline, and a button that is simply there
+     * once they are on the call, is who this is for.
+     */
+    var gestureOnlyWhenRinging: Boolean
+        get() = prefs.getBoolean(KEY_GESTURE_RINGING_ONLY, false)
+        set(value) = prefs.edit { putBoolean(KEY_GESTURE_RINGING_ONLY, value) }
 
     private companion object {
         const val KEY_LABELS = "show_labels"
         const val KEY_PROXIMITY = "proximity"
         const val KEY_SWIPE = "swipe_to_act"
+        const val KEY_GESTURE = "call_gesture"
+        const val KEY_ANSWER_ON_LEFT = "answer_on_left"
+        const val KEY_GESTURE_RINGING_ONLY = "gesture_ringing_only"
         const val KEY_REPLY = "reply_"
 
         val Defaults = listOf(

@@ -1,8 +1,19 @@
 package com.seca.phone.call
 
 import android.telecom.Call
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,12 +57,19 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.seca.core.contacts.SharedProfilesClient
 import com.seca.core.design.component.SecaDialog
 import com.seca.core.design.SecaAppIdentity
@@ -125,9 +143,16 @@ internal fun InCallRoot(onScreenOffNearEar: (Boolean) -> Unit, onDone: () -> Uni
     val (palette, black) = rememberSuiteColors()
     val context = LocalContext.current
     val labels = remember(context) { InCallSettings(context).showLabels }
-    val bySwipe = remember(context) { InCallSettings(context).swipeToAct }
+    val gesture = remember(context) { InCallSettings(context).gesture }
+    val answerOnLeft = remember(context) { InCallSettings(context).answerOnLeft }
+    val ringingOnly = remember(context) { InCallSettings(context).gestureOnlyWhenRinging }
     SecaTheme(identity = SecaAppIdentity.Phone, palette = palette, black = black) {
-        CompositionLocalProvider(LocalCallLabels provides labels, LocalSwipeToAct provides bySwipe) {
+        CompositionLocalProvider(
+            LocalCallLabels provides labels,
+            LocalCallGesture provides gesture,
+            LocalHangUpGesture provides (if (ringingOnly) CallGesture.Tap else gesture),
+            LocalAnswerOnLeft provides answerOnLeft,
+        ) {
             Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
                 if (shown != null) CallScreen(shown, calls, audio, black = black)
             }
@@ -199,26 +224,46 @@ private fun CallScreen(view: CallView, calls: List<CallView>, audio: AudioView, 
             // Pushes the buttons to the bottom of the screen. Not while the column scrolls:
             // a part that takes what is left of a height that has no end takes all of it.
             if (tight) Spacer(Modifier.height(16.dp)) else Box(Modifier.weight(1f))
-            when {
-                view.accountsToChoose.isNotEmpty() -> AccountChooser(view)
-                view.state == Call.STATE_RINGING || view.state == Call.STATE_SIMULATED_RINGING ->
-                    IncomingControls(view, onReplies = { replies = true })
-                view.state == Call.STATE_DISCONNECTED -> Box(Modifier.height(24.dp))
-                keypad -> KeypadPanel(view, onClose = { keypad = false })
-                dialling -> DialPanel(
-                    onClose = { dialling = false },
-                    onCall = { number ->
-                        dialling = false
-                        placeSecondCall(context, number)
-                    },
-                )
-                else -> ActiveControls(
-                    view = view,
-                    calls = calls,
-                    audio = audio,
-                    onKeypad = { keypad = true },
-                    onAddCall = { dialling = true },
-                )
+            val phase = when {
+                view.accountsToChoose.isNotEmpty() -> CallPhase.Accounts
+                view.state == Call.STATE_RINGING || view.state == Call.STATE_SIMULATED_RINGING -> CallPhase.Incoming
+                view.state == Call.STATE_DISCONNECTED -> CallPhase.Ended
+                else -> CallPhase.Active
+            }
+            // Answering or ending a call fades what was there out and what comes next in, over
+            // each other, instead of swapping them in a frame. The button that was just used
+            // stays where it was taken while it goes, so the gesture reads as having worked.
+            AnimatedContent(
+                targetState = phase,
+                modifier = Modifier.fillMaxWidth(),
+                transitionSpec = { handOver() },
+                contentAlignment = Alignment.BottomCenter,
+                label = "controls",
+            ) { shown ->
+                HandOver {
+                    when (shown) {
+                        CallPhase.Accounts -> AccountChooser(view)
+                        CallPhase.Incoming -> IncomingControls(view, onReplies = { replies = true })
+                        CallPhase.Ended -> Box(Modifier.height(24.dp))
+                        CallPhase.Active -> when {
+                            keypad -> KeypadPanel(view, onClose = { keypad = false })
+                            dialling -> DialPanel(
+                                onClose = { dialling = false },
+                                onCall = { number ->
+                                    dialling = false
+                                    placeSecondCall(context, number)
+                                },
+                            )
+                            else -> ActiveControls(
+                                view = view,
+                                calls = calls,
+                                audio = audio,
+                                onKeypad = { keypad = true },
+                                onAddCall = { dialling = true },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -232,6 +277,73 @@ private fun CallScreen(view: CallView, calls: List<CallView>, audio: AudioView, 
         )
     }
 }
+
+/**
+ * What the call screen is for at the moment. The keypad and the second call's dial pad belong to
+ * [Active]: opening them is the owner's own doing and has always been immediate, and only the
+ * screen being replaced as the call changes is faded.
+ */
+private enum class CallPhase { Accounts, Incoming, Ended, Active }
+
+/**
+ * The controls going out while the next ones come in, over each other. The fading itself is done
+ * by [HandOver] and not by the transition, which is why neither enters nor exits by itself.
+ */
+private fun handOver() = ContentTransform(
+    targetContentEnter = EnterTransition.None,
+    initialContentExit = ExitTransition.None,
+    sizeTransform = SizeTransform(clip = false) { _, _ -> tween(FADE_MILLIS) },
+)
+
+/**
+ * Fades [content] in as it arrives and out as it leaves, and takes no touches while it is
+ * leaving.
+ *
+ * The fade is applied to each thing drawn rather than to the whole as one picture, which is what
+ * the transition's own fade does. A picture has edges: a button lifted above the controls' own
+ * top, or colour drawn out past them, was cut off the moment the fade began. Drawn thing by
+ * thing there is nothing to cut.
+ */
+@Composable
+private fun AnimatedContentScope.HandOver(content: @Composable () -> Unit) {
+    val alpha by transition.animateFloat(transitionSpec = { tween(FADE_MILLIS) }, label = "hand over") {
+        if (it == EnterExitState.Visible) 1f else 0f
+    }
+    val leaving = transition.targetState != EnterExitState.Visible
+    Box(
+        Modifier
+            .graphicsLayer {
+                this.alpha = alpha
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }
+            // A screen reader should not be left on something that is going.
+            .then(if (leaving) Modifier.clearAndSetSemantics {} else Modifier),
+    ) {
+        content()
+        if (leaving) {
+            // Whatever is going cannot be pressed: it is no longer the screen, only the last of it.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    },
+            )
+        }
+    }
+}
+
+/** One line out and the next in, over each other, as slowly as a button can be watched going. */
+private fun phaseFade() = ContentTransform(
+    targetContentEnter = fadeIn(tween(FADE_MILLIS)),
+    initialContentExit = fadeOut(tween(FADE_MILLIS)),
+    sizeTransform = SizeTransform(clip = false) { _, _ -> tween(FADE_MILLIS) },
+)
+
+/** How long one call screen takes to give way to the next. */
+private const val FADE_MILLIS = 350
 
 /** Under this, the call screen stops standing to attention and starts scrolling. */
 private val TALL_ENOUGH = 620.dp
@@ -327,13 +439,26 @@ private fun StatusLine(view: CallView) {
     } else {
         view.status(context)
     }
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val ringing = view.state == Call.STATE_RINGING || view.state == Call.STATE_SIMULATED_RINGING
+    // Keyed by where the call is, so the clock ticking is a change in place and only a call being
+    // answered or ending fades. The old line goes out with its own words, not the new ones.
+    AnimatedContent(
+        targetState = Status(phase = if (ringing) 0 else if (running) 1 else 2, text = text),
         modifier = Modifier.padding(top = 12.dp),
-    )
+        transitionSpec = { phaseFade() },
+        contentKey = { it.phase },
+        label = "status",
+    ) { shown ->
+        Text(
+            text = shown.text,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
+
+/** The status line as it reads, and which stage of the call it belongs to. */
+private data class Status(val phase: Int, val text: String)
 
 @Composable
 private fun OtherCall(view: CallView, calls: List<CallView>) {
@@ -352,25 +477,62 @@ private fun OtherCall(view: CallView, calls: List<CallView>) {
 @Composable
 private fun IncomingControls(view: CallView, onReplies: () -> Unit) {
     val (green, onGreen) = secaCallColors()
+    val answerOnLeft = LocalAnswerOnLeft.current
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-        TextButton(onClick = onReplies) {
+        // Above the colour drawn round the buttons below it, which would otherwise be drawn over it.
+        TextButton(onClick = onReplies, modifier = Modifier.zIndex(1f)) {
             Icon(SecaIcons.Messages, contentDescription = null, modifier = Modifier.size(18.dp))
             Text(stringResource(R.string.reply_with_message), modifier = Modifier.padding(start = 8.dp))
         }
-        Row(
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp, bottom = 24.dp),
-        ) {
-            RoundAction(
-                icon = SecaIcons.CallEnd,
-                label = stringResource(R.string.decline),
-                container = MaterialTheme.colorScheme.error,
-                content = MaterialTheme.colorScheme.onError,
-            ) { CallSession.decline(view.call) }
-            RoundAction(icon = SecaIcons.Phone, label = stringResource(R.string.answer), container = green, content = onGreen) {
-                CallSession.answer(view.call)
+        if (LocalCallGesture.current == CallGesture.Handle) {
+            SlideToAnswer(
+                answerLabel = stringResource(R.string.answer),
+                declineLabel = stringResource(R.string.decline),
+                answer = green to onGreen,
+                decline = MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.onError,
+                answerOnLeft = answerOnLeft,
+                onAnswer = { CallSession.answer(view.call) },
+                onDecline = { CallSession.decline(view.call) },
+                modifier = Modifier.padding(top = 8.dp, bottom = 24.dp),
+            )
+        } else {
+            val decline: @Composable (Facing) -> Unit = { facing ->
+                RoundAction(
+                    icon = SecaIcons.CallEnd,
+                    label = stringResource(R.string.decline),
+                    container = MaterialTheme.colorScheme.error,
+                    content = MaterialTheme.colorScheme.onError,
+                    facing = facing,
+                ) { CallSession.decline(view.call) }
+            }
+            val answer: @Composable (Facing) -> Unit = { facing ->
+                RoundAction(
+                    icon = SecaIcons.Phone,
+                    label = stringResource(R.string.answer),
+                    container = green,
+                    content = onGreen,
+                    facing = facing,
+                ) { CallSession.answer(view.call) }
+            }
+            // Left and right are the screen's, whichever way the language reads: the owner chose a
+            // side, and what each gesture does follows the side the button is on.
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                // Out towards the edges rather than evenly spread, so the colour round one button
+                // has room before it reaches the other.
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 28.dp, end = 28.dp, top = 8.dp, bottom = 24.dp),
+                ) {
+                    if (answerOnLeft) {
+                        answer(Facing.UpRight)
+                        decline(Facing.UpLeft)
+                    } else {
+                        decline(Facing.UpRight)
+                        answer(Facing.UpLeft)
+                    }
+                }
             }
         }
     }
@@ -410,7 +572,7 @@ private fun ActiveControls(
                 .fillMaxWidth()
                 .padding(top = 24.dp, bottom = 16.dp),
         ) {
-            HangUpButton(view)
+            HangUpButton(view, slide = true)
         }
     }
 }
@@ -480,11 +642,24 @@ internal fun CallControlGrid(
 private const val COLUMNS = 3
 
 @Composable
-private fun HangUpButton(view: CallView) {
+private fun HangUpButton(view: CallView, slide: Boolean = false) {
+    val gesture = LocalHangUpGesture.current
+    // With the handle, ending the call is the handle slid either way. It needs a width of its own,
+    // so where the button shares a row with others it is drawn out of its colour like the rest.
+    if (slide && gesture == CallGesture.Handle) {
+        SlideToHangUp(
+            label = stringResource(R.string.hang_up),
+            colors = MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.onError,
+            onHangUp = { CallSession.hangUp(view.call) },
+        )
+        return
+    }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .actOnSwipeUp(stringResource(R.string.hang_up), LocalSwipeToAct.current) { CallSession.hangUp(view.call) }
+            .actOnGesture(stringResource(R.string.hang_up), MaterialTheme.colorScheme.error, gesture, Facing.Up) {
+                CallSession.hangUp(view.call)
+            }
             .width(120.dp)
             .height(68.dp)
             .clip(CircleShape)
@@ -587,12 +762,19 @@ private fun CallControl(
 }
 
 @Composable
-private fun RoundAction(icon: ImageVector, label: String, container: Color, content: Color, onClick: () -> Unit) {
+private fun RoundAction(
+    icon: ImageVector,
+    label: String,
+    container: Color,
+    content: Color,
+    facing: Facing,
+    onClick: () -> Unit,
+) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .actOnSwipeUp(label, LocalSwipeToAct.current, onClick)
+                .actOnGesture(label, container, LocalCallGesture.current, facing, onClick)
                 .size(76.dp)
                 .clip(CircleShape)
                 .background(container),
